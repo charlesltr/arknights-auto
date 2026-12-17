@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Runtime artifacts & personal data (never commit)
+logs/
+copilots/
+tmp/
+*.log
+*.png
+*.jpg
+*.jpeg
+*.xlsx
+*.csv
+.env
+*.local.toml

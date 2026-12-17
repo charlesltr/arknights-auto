@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Syntax check Python scripts
+        run: python -m py_compile scripts/*.py
+
+      - name: Run CLI help and stdlib self-tests
+        shell: python
+        run: |
+          import json
+          import pathlib
+          import subprocess
+          import sys
+          import tempfile
+
+          # 1. --help checks
+          for script in sorted(pathlib.Path("scripts").glob("*.py")):
+              subprocess.run([sys.executable, str(script), "--help"], check=True)
+
+          # 2. env_check.py outputs valid readiness JSON
+          env_res = subprocess.run(
+              [sys.executable, "scripts/env_check.py"],
+              check=True, capture_output=True, text=True, encoding="utf-8"
+          )
+          env_data = json.loads(env_res.stdout)
+          assert "readiness" in env_data and env_data["readiness"]["status"] in ("ready", "needs_setup")
+
+          # 3. daily_task.py generate creates stone=0 TOML
+          with tempfile.TemporaryDirectory() as tmp:
+              toml_path = pathlib.Path(tmp) / "daily.toml"
+              subprocess.run(
+                  [
+                      sys.executable, "scripts/daily_task.py", "generate",
+                      "--output", str(toml_path), "--client", "Official",
+                      "--stage", "1-7", "--with-annihilation", "--expiring-medicine", "48"
+                  ],
+                  check=True,
+              )
+              toml_text = toml_path.read_text(encoding="utf-8")
+              assert "stone = 0" in toml_text
+              assert "expiring_medicine = 48" in toml_text
+
+              # 4. prts_copilot.py adapt protection, fillers & Command rejection
+              good_in = pathlib.Path(tmp) / "good.json"
+              good_out = pathlib.Path(tmp) / "good_out.json"
+              good_in.write_text(json.dumps({
+                  "stage_name": "test_01",
+                  "opers": [{"name": "能天使", "skill": 3, "requirements": {"elite": 2}}],
+                  "groups": [{"name": "奶盾", "opers": [{"name": "黍", "skill": 3}, {"name": "塞雷娅", "skill": 1}]}],
+                  "actions": [{"type": "Deploy", "name": "能天使", "location": [1, 1], "direction": "Right"}]
+              }, ensure_ascii=False), encoding="utf-8")
+              subprocess.run(
+                  [
+                      sys.executable, "scripts/prts_copilot.py", "adapt",
+                      "--input", str(good_in), "--output", str(good_out),
+                      "--difficulty", "2", "--protected", "黍", "--fillers", "黍,望"
+                  ],
+                  check=True,
+              )
+              adapted = json.loads(good_out.read_text(encoding="utf-8"))
+              assert adapted["difficulty"] == 2
+              assert "requirements" not in adapted["opers"][0]
+              assert [o["name"] for o in adapted["groups"][0]["opers"]] == ["塞雷娅"]
+              assert {"name": "黍", "skill": 0, "skill_usage": 0} in adapted["opers"]
+
+              bad_in = pathlib.Path(tmp) / "bad.json"
+              bad_in.write_text(json.dumps({
+                  "stage_name": "test_01",
+                  "opers": [{"name": "能天使"}],
+                  "actions": [{"type": "Command", "name": "whoami"}]
+              }), encoding="utf-8")
+              bad_res = subprocess.run(
+                  [sys.executable, "scripts/prts_copilot.py", "adapt", "--input", str(bad_in), "--output", str(good_out)],
+                  capture_output=True, text=True
+              )
+              assert bad_res.returncode != 0, "Command action must be rejected!"
+
+              # 5. parse_maa_log.py detects defeat refund & daily multi-task logs
+              refund_log = pathlib.Path(tmp) / "refund.log"
+              refund_log.write_text(
+                  "[2026-12-01 12:00:00 INFO ] Fight Start\n"
+                  "[2026-12-01 12:00:02 INFO ] Current sanity: 50/135\n"
+                  "[2026-12-01 12:02:00 INFO ] Drops: 理智 × 15\n"
+                  "[2026-12-01 12:02:01 ERROR] TheEX\n"
+                  "[2026-12-01 12:02:02 INFO ] Current sanity: 50/135\n"
+                  "[2026-12-01 12:02:03 INFO ] Fight Completed\n"
+                  "[2026-12-01 12:02:03 INFO ] AllTasksCompleted\n",
+                  encoding="utf-8",
+              )
+              p_res = subprocess.run(
+                  [sys.executable, "scripts/parse_maa_log.py", "--log", str(refund_log)],
+                  check=True, capture_output=True, text=True, encoding="utf-8"
+              )
+              p_data = json.loads(p_res.stdout)
+              assert p_data["exit_hint"] == "defeat_refund"
+              assert p_data["sanity_refunded"] is True
+              assert len(p_data["benign_warnings"]) == 1
+
+      - name: Verify Markdown relative links and portability
+        shell: python
+        run: |
+          import pathlib
+          import re
+          import sys
+
+          root = pathlib.Path(".")
+          md_files = [root / "SKILL.md", root / "README.md", root / "CONTRIBUTING.md", *sorted((root / "references").glob("*.md"))]
+          missing = []
+          for md in md_files:
+              text = md.read_text(encoding="utf-8")
+              for m in re.finditer(r"\[[^\]]+\]\((\./[^)#]+|\.\./[^)#]+)", text):
+                  rel = m.group(1)
+                  target = (md.parent / rel).resolve()
+                  if not target.exists():
+                      missing.append((str(md), rel))
+          assert not missing, f"Broken links: {missing}"
+
+          # Ensure no personal user paths leaked
+          bad_tokens = (
+              "C:" + "\\Users\\",
+              "/" + "Users/",
+              "f6f85" + "ae0",
+              "a4e26" + "2c5",
+          )
+          for path in root.rglob("*"):
+              if not path.is_file() or ".git" in path.parts or "__pycache__" in path.parts:
+                  continue
+              content = path.read_text(encoding="utf-8", errors="ignore")
+              for bad in bad_tokens:
+                  assert bad not in content, f"Hardcoded personal string {bad!r} found in {path}"

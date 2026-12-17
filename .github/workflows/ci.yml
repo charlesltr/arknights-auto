@@ -21,7 +21,14 @@ jobs:
           python-version: "3.11"
 
       - name: Syntax check Python scripts
-        run: python -m py_compile scripts/*.py
+        shell: python
+        run: |
+          import pathlib
+          import py_compile
+
+          for script in sorted(pathlib.Path("scripts").glob("*.py")):
+              py_compile.compile(str(script), doraise=True)
+              print("Compiled:", script)
 
       - name: Run CLI help and stdlib self-tests
         shell: python

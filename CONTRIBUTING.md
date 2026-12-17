@@ -18,8 +18,8 @@
 提交 Pull Request 前请确保以下命令全部通过：
 
 ```bash
-# 1. Python 语法检查
-python -m py_compile scripts/*.py
+# 1. Python 语法检查（Linux/macOS 可直接 scripts/*.py；Windows PowerShell 逐个或用 python -c 编译）
+python -c "import pathlib, py_compile; [py_compile.compile(str(p), doraise=True) for p in pathlib.Path('scripts').glob('*.py')]"
 
 # 2. 运行基础帮助与逻辑自检
 python scripts/env_check.py --help
